@@ -1,0 +1,20 @@
+version: "3.8"
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - DEPLOYER_API_KEY=${DEPLOYER_API_KEY:-master_key_phase1}
+    volumes:
+      - ./backend:/srv/app
+      - ./models:/srv/models
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - REACT_APP_API_URL=http://localhost:8000
