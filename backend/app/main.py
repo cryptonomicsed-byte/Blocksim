@@ -59,32 +59,36 @@ async def submit_log(req: SubmitLogRequest):
     result = chain_submit(inputs, params, dt=0.0)
     return result
 
-class AseMintRequest(BaseModel):
+class SimReceiptRelayRequest(BaseModel):
     agent_id: str
     gpu_seconds: float
     osovm_proof: str
     zangbeto_anchor: str = ""
 
-@router.post("/ase/mint")
-async def mint_ase(req: AseMintRequest):
-    """Mint ASE reward for a verified SimReceipt. Returns reward or 422 if not fully verified."""
+@router.post("/receipt/submit")
+async def submit_receipt(req: SimReceiptRelayRequest):
+    """
+    Validate a SimReceipt and relay it to the Vantage UCX broker for governed
+    ASE minting. Blocksim does not mint ASE — Vantage owns that decision.
+    Returns submission record or 422 if not fully verified.
+    """
     sim_receipt = {
         "gpu_seconds": req.gpu_seconds,
         "osovm_proof": req.osovm_proof,
         "zangbeto_anchor": req.zangbeto_anchor or None,
     }
-    reward = chain_service.mint_ase_for_receipt(req.agent_id, sim_receipt)
-    if reward is None:
+    sub = chain_service.submit_sim_receipt(req.agent_id, sim_receipt)
+    if sub is None:
         raise HTTPException(
             status_code=422,
             detail="SimReceipt not fully verified (osovm_proof required, gpu_seconds > 0, "
                    "zangbeto_anchor required when ZANGBETO_URL is set)"
         )
-    return reward
+    return sub
 
-@router.get("/ase/stats")
-async def ase_stats():
-    """Return aggregate ASE mint ledger stats."""
-    return chain_service.ase_ledger_stats()
+@router.get("/receipt/stats")
+async def receipt_stats():
+    """Return aggregate SimReceipt submission stats."""
+    return chain_service.sim_receipt_stats()
 
 app.include_router(router, prefix="/api/chain", tags=["Chain"])

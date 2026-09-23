@@ -19,7 +19,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from app.ase_rewards import mint_ase_reward, get_ledger_stats, AseLedgerStats
+from app.ase_rewards import submit_verified_receipt, get_submission_stats
 
 # ── DB path ────────────────────────────────────────────────────────────────────
 
@@ -251,33 +251,24 @@ class ChainService:
             "merkle_root": merkle_root,
         }
 
-    # ── ASE reward minting ────────────────────────────────────────────────────
+    # ── SimReceipt relay to UCX ───────────────────────────────────────────────
 
-    def mint_ase_for_receipt(
+    def submit_sim_receipt(
         self,
         agent_id: str,
         sim_receipt: Dict[str, Any],
     ) -> Optional[Dict[str, Any]]:
         """
-        Mint ASE reward for a fully-verified SimReceipt.
-        Returns the reward dict or None if not fully verified.
-        Requires sim_receipt to contain:
-          - gpu_seconds (float > 0)
-          - osovm_proof (non-empty str)
-          - zangbeto_anchor (str, or omit when ZANGBETO_URL unset)
+        Validate a SimReceipt and relay it to the Vantage UCX broker.
+        Blocksim does NOT mint ASE — that is governed by Vantage.
+        Returns the submission record or None if not fully verified.
         """
-        reward = mint_ase_reward(_DB_PATH, agent_id, sim_receipt)
-        return reward.to_dict() if reward else None
+        sub = submit_verified_receipt(_DB_PATH, agent_id, sim_receipt)
+        return sub.to_dict() if sub else None
 
-    def ase_ledger_stats(self) -> Dict[str, Any]:
-        """Return aggregate ASE mint stats."""
-        stats = get_ledger_stats(_DB_PATH)
-        return {
-            "total_minted": stats.total_minted,
-            "total_eshu_fees": stats.total_eshu_fees,
-            "total_rewards": stats.total_rewards,
-            "agents_rewarded": stats.agents_rewarded,
-        }
+    def sim_receipt_stats(self) -> Dict[str, Any]:
+        """Return aggregate submission stats (not mint stats)."""
+        return get_submission_stats(_DB_PATH)
 
     # ── Chain stats ───────────────────────────────────────────────────────────
 
