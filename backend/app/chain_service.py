@@ -19,6 +19,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from app.ase_rewards import mint_ase_reward, get_ledger_stats, AseLedgerStats
 
 # ── DB path ────────────────────────────────────────────────────────────────────
 
@@ -248,6 +249,34 @@ class ChainService:
             "timestamp": now,
             "sim_receipts": sim_receipts,
             "merkle_root": merkle_root,
+        }
+
+    # ── ASE reward minting ────────────────────────────────────────────────────
+
+    def mint_ase_for_receipt(
+        self,
+        agent_id: str,
+        sim_receipt: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Mint ASE reward for a fully-verified SimReceipt.
+        Returns the reward dict or None if not fully verified.
+        Requires sim_receipt to contain:
+          - gpu_seconds (float > 0)
+          - osovm_proof (non-empty str)
+          - zangbeto_anchor (str, or omit when ZANGBETO_URL unset)
+        """
+        reward = mint_ase_reward(_DB_PATH, agent_id, sim_receipt)
+        return reward.to_dict() if reward else None
+
+    def ase_ledger_stats(self) -> Dict[str, Any]:
+        """Return aggregate ASE mint stats."""
+        stats = get_ledger_stats(_DB_PATH)
+        return {
+            "total_minted": stats.total_minted,
+            "total_eshu_fees": stats.total_eshu_fees,
+            "total_rewards": stats.total_rewards,
+            "agents_rewarded": stats.agents_rewarded,
         }
 
     # ── Chain stats ───────────────────────────────────────────────────────────

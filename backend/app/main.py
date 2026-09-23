@@ -59,4 +59,32 @@ async def submit_log(req: SubmitLogRequest):
     result = chain_submit(inputs, params, dt=0.0)
     return result
 
+class AseMintRequest(BaseModel):
+    agent_id: str
+    gpu_seconds: float
+    osovm_proof: str
+    zangbeto_anchor: str = ""
+
+@router.post("/ase/mint")
+async def mint_ase(req: AseMintRequest):
+    """Mint ASE reward for a verified SimReceipt. Returns reward or 422 if not fully verified."""
+    sim_receipt = {
+        "gpu_seconds": req.gpu_seconds,
+        "osovm_proof": req.osovm_proof,
+        "zangbeto_anchor": req.zangbeto_anchor or None,
+    }
+    reward = chain_service.mint_ase_for_receipt(req.agent_id, sim_receipt)
+    if reward is None:
+        raise HTTPException(
+            status_code=422,
+            detail="SimReceipt not fully verified (osovm_proof required, gpu_seconds > 0, "
+                   "zangbeto_anchor required when ZANGBETO_URL is set)"
+        )
+    return reward
+
+@router.get("/ase/stats")
+async def ase_stats():
+    """Return aggregate ASE mint ledger stats."""
+    return chain_service.ase_ledger_stats()
+
 app.include_router(router, prefix="/api/chain", tags=["Chain"])
