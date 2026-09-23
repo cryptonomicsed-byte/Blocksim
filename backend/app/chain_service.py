@@ -251,7 +251,7 @@ class ChainService:
             "merkle_root": merkle_root,
         }
 
-    # ── SimReceipt relay to UCX ───────────────────────────────────────────────
+    # ── SimReceipt attestation ────────────────────────────────────────────────
 
     def submit_sim_receipt(
         self,
@@ -259,15 +259,15 @@ class ChainService:
         sim_receipt: Dict[str, Any],
     ) -> Optional[Dict[str, Any]]:
         """
-        Validate a SimReceipt and relay it to the Vantage UCX broker.
-        Blocksim does NOT mint ASE — that is governed by Vantage.
-        Returns the submission record or None if not fully verified.
+        Validate and record a SimReceipt attestation. Blocksim does NOT mint
+        ASE — OSOVM owns that via DOPAMINE_MINT at 1440/day to 8 pool wallets.
+        Returns the attestation record or None if not fully verified.
         """
-        sub = submit_verified_receipt(_DB_PATH, agent_id, sim_receipt)
-        return sub.to_dict() if sub else None
+        att = submit_verified_receipt(_DB_PATH, agent_id, sim_receipt)
+        return att.to_dict() if att else None
 
     def sim_receipt_stats(self) -> Dict[str, Any]:
-        """Return aggregate submission stats (not mint stats)."""
+        """Return aggregate attestation stats."""
         return get_submission_stats(_DB_PATH)
 
     # ── Chain stats ───────────────────────────────────────────────────────────

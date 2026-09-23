@@ -68,9 +68,10 @@ class SimReceiptRelayRequest(BaseModel):
 @router.post("/receipt/submit")
 async def submit_receipt(req: SimReceiptRelayRequest):
     """
-    Validate a SimReceipt and relay it to the Vantage UCX broker for governed
-    ASE minting. Blocksim does not mint ASE — Vantage owns that decision.
-    Returns submission record or 422 if not fully verified.
+    Validate and record a SimReceipt attestation.
+    Blocksim does NOT mint ASE. OSOVM runs DOPAMINE_MINT at 1440/day to 8
+    pool wallets — entirely independent of receipt submission.
+    Returns attestation record or 422 if not fully verified.
     """
     sim_receipt = {
         "gpu_seconds": req.gpu_seconds,
@@ -81,8 +82,8 @@ async def submit_receipt(req: SimReceiptRelayRequest):
     if sub is None:
         raise HTTPException(
             status_code=422,
-            detail="SimReceipt not fully verified (osovm_proof required, gpu_seconds > 0, "
-                   "zangbeto_anchor required when ZANGBETO_URL is set)"
+            detail="SimReceipt failed verification: osovm_proof required, gpu_seconds > 0, "
+                   "zangbeto_anchor required when ZANGBETO_URL is set"
         )
     return sub
 

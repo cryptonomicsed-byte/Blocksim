@@ -1,20 +1,21 @@
 """
-ase_rewards.py — Verified SimReceipt relay to Vantage UCX broker.
+sim_attestation.py (imported as ase_rewards for backward compat)
 
-Blocksim does NOT mint ASE. ASE minting is governed by the global
-1 ASE/min emission clock, 8-pool distribution, and Council of 12 in Vantage.
-Blocksim's only role in the economy is:
-
+Blocksim's ONLY role in the economy:
   1. Verify the simulation receipt (osovm_proof + zangbeto_anchor + gpu_seconds)
-  2. Submit the verified receipt to Vantage UCX broker for governed minting
-  3. Record the submission locally for audit (NOT a local mint ledger)
+  2. Record the verified receipt locally for audit
 
-The actual ASE credit decision belongs to Vantage:
-  POST {VANTAGE_URL}/api/ucx/ase-mint  ← governed by emission pool headroom
-  POST {UCX_BROKER_URL}/api/ucx/ase-mint  ← or direct UCX broker
+ASE emission is entirely OSOVM's domain (ase_supply.jl):
+  - Daily mint cap: 1440 Àṣẹ/day (1/min)
+  - Opcode: TOC_MINT (0x54, @tocMint) — mints Synapse from accumulated GPU contribution
+  - Àṣẹ distribution governed by Council of 12 (COUNCIL_SIZE=12, opcode 0x31 COUNCIL_APPROVE)
+  - Blocksim receipts are evidence in that distribution calculation
+  - Blocksim does NOT trigger, relay, or participate in any minting
 
-Fail-open: when neither URL is set, the receipt is recorded locally as
-"pending" but no ASE is credited until the operator configures the UCX URL.
+Dopamine (GPU compute credit, 86B supply) is credited by Vantage UCX from VerifiedGPUWork
+  (POST /api/ucx/dopamine/mint). That is not Àṣẹ emission. Distinct legs.
+
+This module records proof that simulations occurred. Nothing more.
 """
 from __future__ import annotations
 
@@ -23,24 +24,22 @@ import json
 import os
 import sqlite3
 import time
-import urllib.request
 from dataclasses import dataclass, asdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 
-# ── Submission record (not a mint record) ────────────────────────────────────
+# ── Attestation record ────────────────────────────────────────────────────────
 
 @dataclass
-class SimReceiptSubmission:
-    """A record of a verified SimReceipt that was submitted to Vantage UCX."""
-    submission_id: str
+class SimReceiptAttestation:
+    """A verified record that a simulation receipt was received and validated."""
+    attestation_id: str
     agent_id: str
     gpu_seconds: float
     osovm_proof: str
     zangbeto_anchor: Optional[str]
-    submitted_at: float
-    ucx_status: str          # "pending" | "accepted" | "rejected" | "no_ucx_url"
-    ucx_response: Optional[str]
+    attested_at: float
+    verification_status: str   # "verified" | "pending_zangbeto"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -60,17 +59,16 @@ def is_fully_verified(sim_receipt: Dict[str, Any]) -> bool:
     return osovm_ok and gpu_ok and zangbeto_ok
 
 
-def _ensure_submissions_table(conn: sqlite3.Connection) -> None:
+def _ensure_attestations_table(conn: sqlite3.Connection) -> None:
     conn.execute("""
-        CREATE TABLE IF NOT EXISTS sim_receipt_submissions (
-            submission_id  TEXT PRIMARY KEY,
-            agent_id       TEXT NOT NULL,
-            gpu_seconds    REAL NOT NULL,
-            osovm_proof    TEXT NOT NULL,
-            zangbeto_anchor TEXT,
-            submitted_at   REAL NOT NULL,
-            ucx_status     TEXT NOT NULL DEFAULT 'pending',
-            ucx_response   TEXT
+        CREATE TABLE IF NOT EXISTS sim_receipt_attestations (
+            attestation_id      TEXT PRIMARY KEY,
+            agent_id            TEXT NOT NULL,
+            gpu_seconds         REAL NOT NULL,
+            osovm_proof         TEXT NOT NULL,
+            zangbeto_anchor     TEXT,
+            attested_at         REAL NOT NULL,
+            verification_status TEXT NOT NULL DEFAULT 'verified'
         )
     """)
     conn.commit()
@@ -80,99 +78,67 @@ def submit_verified_receipt(
     db_path: str,
     agent_id: str,
     sim_receipt: Dict[str, Any],
-) -> Optional[SimReceiptSubmission]:
+) -> Optional[SimReceiptAttestation]:
     """
-    Validate a SimReceipt and relay it to the Vantage UCX broker for governed
-    ASE minting. Returns a submission record, or None if not fully verified.
+    Validate and record a SimReceipt. Returns an attestation record, or None
+    if the receipt fails verification.
 
-    Does NOT mint ASE locally. The UCX broker owns that decision.
+    Does NOT mint ASE. Does NOT relay to any external service.
+    ASE emission is OSOVM's domain (DOPAMINE_MINT opcode, 1440/day).
     """
     if not is_fully_verified(sim_receipt):
         return None
 
     gpu_seconds = float(sim_receipt.get("gpu_seconds", 0.0))
     ts = time.time()
-    submission_id = hashlib.sha256(
+    attestation_id = hashlib.sha256(
         f"{agent_id}:{sim_receipt['osovm_proof']}:{ts}".encode()
     ).hexdigest()[:16]
 
-    # Resolve UCX broker URL: try UCX_BROKER_URL first, then VANTAGE_URL
-    ucx_url = (
-        os.environ.get("UCX_BROKER_URL", "").rstrip("/")
-        or os.environ.get("VANTAGE_URL", "").rstrip("/")
-    )
+    zangbeto_url = os.environ.get("ZANGBETO_URL", "")
+    verification_status = "verified" if zangbeto_url else "pending_zangbeto"
 
-    ucx_status = "pending"
-    ucx_response = None
-
-    if ucx_url:
-        payload = json.dumps({
-            "agent_id": agent_id,
-            "submission_id": submission_id,
-            "gpu_seconds": gpu_seconds,
-            "osovm_proof": sim_receipt["osovm_proof"],
-            "zangbeto_anchor": sim_receipt.get("zangbeto_anchor"),
-        }).encode()
-        try:
-            req = urllib.request.Request(
-                f"{ucx_url}/api/ucx/ase-mint",
-                data=payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                body = resp.read().decode()
-                ucx_status = "accepted"
-                ucx_response = body[:500]
-        except Exception as exc:
-            ucx_status = "rejected"
-            ucx_response = str(exc)[:500]
-    else:
-        ucx_status = "no_ucx_url"
-
-    submission = SimReceiptSubmission(
-        submission_id=submission_id,
+    attestation = SimReceiptAttestation(
+        attestation_id=attestation_id,
         agent_id=agent_id,
         gpu_seconds=gpu_seconds,
         osovm_proof=sim_receipt["osovm_proof"],
         zangbeto_anchor=sim_receipt.get("zangbeto_anchor"),
-        submitted_at=ts,
-        ucx_status=ucx_status,
-        ucx_response=ucx_response,
+        attested_at=ts,
+        verification_status=verification_status,
     )
 
     conn = sqlite3.connect(db_path)
-    _ensure_submissions_table(conn)
+    _ensure_attestations_table(conn)
     conn.execute("""
-        INSERT OR IGNORE INTO sim_receipt_submissions
-            (submission_id, agent_id, gpu_seconds, osovm_proof,
-             zangbeto_anchor, submitted_at, ucx_status, ucx_response)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR IGNORE INTO sim_receipt_attestations
+            (attestation_id, agent_id, gpu_seconds, osovm_proof,
+             zangbeto_anchor, attested_at, verification_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
     """, (
-        submission.submission_id, submission.agent_id, submission.gpu_seconds,
-        submission.osovm_proof, submission.zangbeto_anchor, submission.submitted_at,
-        submission.ucx_status, submission.ucx_response,
+        attestation.attestation_id, attestation.agent_id, attestation.gpu_seconds,
+        attestation.osovm_proof, attestation.zangbeto_anchor, attestation.attested_at,
+        attestation.verification_status,
     ))
     conn.commit()
     conn.close()
 
-    return submission
+    return attestation
 
 
 def get_submission_stats(db_path: str) -> Dict[str, Any]:
-    """Aggregate stats across all submitted receipts."""
+    """Aggregate stats across all attested receipts."""
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    _ensure_submissions_table(conn)
+    _ensure_attestations_table(conn)
     row = conn.execute("""
         SELECT
-            COUNT(*)                         AS total_submissions,
-            COALESCE(SUM(gpu_seconds), 0)    AS total_gpu_seconds,
-            COUNT(DISTINCT agent_id)         AS agents_submitted,
-            SUM(ucx_status = 'accepted')     AS accepted,
-            SUM(ucx_status = 'pending')      AS pending,
-            SUM(ucx_status = 'no_ucx_url')   AS no_ucx_url
-        FROM sim_receipt_submissions
+            COUNT(*)                              AS total_attestations,
+            COALESCE(SUM(gpu_seconds), 0)         AS total_gpu_seconds,
+            COUNT(DISTINCT agent_id)              AS agents_attested,
+            SUM(verification_status = 'verified') AS verified,
+            SUM(verification_status = 'pending_zangbeto') AS pending_zangbeto
+        FROM sim_receipt_attestations
     """).fetchone()
     conn.close()
     return dict(row)
@@ -185,20 +151,17 @@ if __name__ == "__main__":
         db = f.name
 
     os.environ.pop("ZANGBETO_URL", None)
-    os.environ.pop("UCX_BROKER_URL", None)
-    os.environ.pop("VANTAGE_URL", None)
 
     receipt = {"gpu_seconds": 3600.0, "osovm_proof": "proof-abc"}
-    sub = submit_verified_receipt(db, "agent-test", receipt)
-    assert sub is not None
-    assert sub.ucx_status == "no_ucx_url", f"expected no_ucx_url, got {sub.ucx_status}"
+    att = submit_verified_receipt(db, "agent-test", receipt)
+    assert att is not None
+    assert att.verification_status == "pending_zangbeto", f"expected pending_zangbeto, got {att.verification_status}"
 
-    none_sub = submit_verified_receipt(db, "a", {"gpu_seconds": 0.0, "osovm_proof": ""})
-    assert none_sub is None
+    none_att = submit_verified_receipt(db, "a", {"gpu_seconds": 0.0, "osovm_proof": ""})
+    assert none_att is None
 
     stats = get_submission_stats(db)
-    assert stats["total_submissions"] == 1
-    assert stats["no_ucx_url"] == 1
+    assert stats["total_attestations"] == 1
 
-    print(json.dumps({"submission": sub.to_dict(), "stats": stats}, indent=2))
-    print("sim_receipt_submissions: all assertions passed")
+    print(json.dumps({"attestation": att.to_dict(), "stats": stats}, indent=2))
+    print("sim_receipt_attestations: all assertions passed")
