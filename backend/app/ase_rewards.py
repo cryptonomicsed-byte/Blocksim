@@ -84,7 +84,7 @@ def submit_verified_receipt(
     if the receipt fails verification.
 
     Does NOT mint ASE. Does NOT relay to any external service.
-    ASE emission is OSOVM's domain (DOPAMINE_MINT opcode, 1440/day).
+    ASE emission is OSOVM's domain (TOC_MINT opcode 0x54, 1440 Àṣẹ/day).
     """
     if not is_fully_verified(sim_receipt):
         return None

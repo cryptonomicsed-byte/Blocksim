@@ -260,7 +260,7 @@ class ChainService:
     ) -> Optional[Dict[str, Any]]:
         """
         Validate and record a SimReceipt attestation. Blocksim does NOT mint
-        ASE — OSOVM owns that via DOPAMINE_MINT at 1440/day to 8 pool wallets.
+        ASE — OSOVM emits 1440 Àṣẹ/day via TOC_MINT (0x54), independent of receipts.
         Returns the attestation record or None if not fully verified.
         """
         att = submit_verified_receipt(_DB_PATH, agent_id, sim_receipt)

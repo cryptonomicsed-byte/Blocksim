@@ -69,8 +69,8 @@ class SimReceiptRelayRequest(BaseModel):
 async def submit_receipt(req: SimReceiptRelayRequest):
     """
     Validate and record a SimReceipt attestation.
-    Blocksim does NOT mint ASE. OSOVM runs DOPAMINE_MINT at 1440/day to 8
-    pool wallets — entirely independent of receipt submission.
+    Blocksim does NOT mint ASE. OSOVM emits 1440 Àṣẹ/day (TOC_MINT, 0x54)
+    independently — entirely unrelated to receipt submission.
     Returns attestation record or 422 if not fully verified.
     """
     sim_receipt = {
