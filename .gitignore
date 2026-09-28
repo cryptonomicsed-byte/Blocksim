@@ -1,0 +1,5 @@
+
+# runtime artifacts
+__pycache__/
+*.pyc
+blocksim.db
