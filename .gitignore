@@ -3,3 +3,4 @@
 __pycache__/
 *.pyc
 blocksim.db
+verify-gate/target/

@@ -80,11 +80,7 @@ async def submit_receipt(req: SimReceiptRelayRequest):
     }
     sub = chain_service.submit_sim_receipt(req.agent_id, sim_receipt)
     if sub is None:
-        raise HTTPException(
-            status_code=422,
-            detail="SimReceipt failed verification: osovm_proof required, gpu_seconds > 0, "
-                   "zangbeto_anchor required when ZANGBETO_URL is set"
-        )
+        raise HTTPException(status_code=422, detail="SimReceipt failed verification")
     return sub
 
 @router.get("/receipt/stats")

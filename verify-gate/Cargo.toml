@@ -1,0 +1,19 @@
+[package]
+name = "blocksim-verify"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+description = "Fail-closed Ed25519 check for a Blocksim sim-receipt attestation"
+license = "BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "blocksim-verify"
+path = "src/main.rs"
+
+[dependencies]
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std"] }
+serde_json = "=1.0.154"
+
+[dev-dependencies]
+serde_json = "=1.0.154"

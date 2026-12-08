@@ -13,6 +13,12 @@ jobs:
         uses: actions/setup-python@v4
         with:
           python-version: '3.11'
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Test and build the Ed25519 gate
+        run: |
+          cargo test --manifest-path verify-gate/Cargo.toml --locked
+          cargo build --manifest-path verify-gate/Cargo.toml --locked --release
       - name: Install deps
         run: |
           pip install --upgrade pip
