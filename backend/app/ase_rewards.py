@@ -2,7 +2,8 @@
 sim_attestation.py (imported as ase_rewards for backward compat)
 
 Blocksim's ONLY role in the economy:
-  1. Verify the simulation receipt (osovm_proof + zangbeto_anchor + gpu_seconds)
+  1. Verify the simulation receipt (Rust Ed25519 over the attestation message,
+     plus zangbeto_anchor + gpu_seconds). A non-empty osovm_proof string is not enough.
   2. Record the verified receipt locally for audit
 
 ASE emission is entirely OSOVM's domain (ase_supply.jl):
@@ -20,12 +21,13 @@ This module records proof that simulations occurred. Nothing more.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import sqlite3
 import time
 from dataclasses import dataclass, asdict
 from typing import Any, Dict, Optional
+
+from app.ed25519_verify import canonical_message, parse_osovm_proof, verify_signature
 
 
 # ── Attestation record ────────────────────────────────────────────────────────
@@ -45,18 +47,48 @@ class SimReceiptAttestation:
         return asdict(self)
 
 
-def is_fully_verified(sim_receipt: Dict[str, Any]) -> bool:
+def is_fully_verified(sim_receipt: Dict[str, Any], agent_id: str) -> bool:
     """
-    A receipt is fully verified when it has:
-      1. osovm_proof — non-empty string from OSOVM vm_core.jl
-      2. gpu_seconds > 0
-      3. zangbeto_anchor — required when ZANGBETO_URL is set (fail-open otherwise)
+    A receipt is fully verified when:
+      1. gpu_seconds > 0
+      2. zangbeto_anchor is present when ZANGBETO_URL is set
+      3. osovm_proof is an Ed25519 envelope and the Rust gate accepts it
+
+    A non-empty osovm_proof string is not proof. A missing gate fails closed.
     """
-    osovm_ok = bool(sim_receipt.get("osovm_proof"))
-    gpu_ok = float(sim_receipt.get("gpu_seconds", 0.0)) > 0.0
+    return _verification_failure(sim_receipt, agent_id) is None
+
+
+def _verification_failure(sim_receipt: Dict[str, Any], agent_id: str) -> Optional[str]:
+    try:
+        gpu_seconds = float(sim_receipt.get("gpu_seconds", 0.0))
+    except (TypeError, ValueError):
+        return "bad_gpu_seconds"
+    if gpu_seconds <= 0.0:
+        return "bad_gpu_seconds"
+
     zangbeto_url = os.environ.get("ZANGBETO_URL", "")
-    zangbeto_ok = bool(sim_receipt.get("zangbeto_anchor")) if zangbeto_url else True
-    return osovm_ok and gpu_ok and zangbeto_ok
+    anchor = sim_receipt.get("zangbeto_anchor")
+    if anchor is not None and not isinstance(anchor, str):
+        return "bad_zangbeto_anchor"
+    if zangbeto_url and not anchor:
+        return "missing_zangbeto_anchor"
+
+    message = canonical_message(
+        agent_id,
+        gpu_seconds,
+        anchor if isinstance(anchor, str) else None,
+    )
+    if message is None:
+        return "bad_message"
+    parsed = parse_osovm_proof(sim_receipt.get("osovm_proof"))
+    if parsed is None:
+        return "bad_proof"
+    public_key, signature = parsed
+    ok, reason = verify_signature(public_key, signature, message)
+    if not ok:
+        return reason
+    return None
 
 
 def _ensure_attestations_table(conn: sqlite3.Connection) -> None:
@@ -86,7 +118,7 @@ def submit_verified_receipt(
     Does NOT mint ASE. Does NOT relay to any external service.
     ASE emission is OSOVM's domain (TOC_MINT opcode 0x54, 1440 Àṣẹ/day).
     """
-    if not is_fully_verified(sim_receipt):
+    if not is_fully_verified(sim_receipt, agent_id):
         return None
 
     gpu_seconds = float(sim_receipt.get("gpu_seconds", 0.0))
@@ -152,16 +184,13 @@ if __name__ == "__main__":
 
     os.environ.pop("ZANGBETO_URL", None)
 
-    receipt = {"gpu_seconds": 3600.0, "osovm_proof": "proof-abc"}
-    att = submit_verified_receipt(db, "agent-test", receipt)
-    assert att is not None
-    assert att.verification_status == "pending_zangbeto", f"expected pending_zangbeto, got {att.verification_status}"
-
-    none_att = submit_verified_receipt(db, "a", {"gpu_seconds": 0.0, "osovm_proof": ""})
+    # A bare string used to pass. The Rust gate refuses it.
+    none_att = submit_verified_receipt(
+        db, "agent-test", {"gpu_seconds": 3600.0, "osovm_proof": "proof-abc"}
+    )
     assert none_att is None
 
-    stats = get_submission_stats(db)
-    assert stats["total_attestations"] == 1
+    zero_att = submit_verified_receipt(db, "a", {"gpu_seconds": 0.0, "osovm_proof": ""})
+    assert zero_att is None
 
-    print(json.dumps({"attestation": att.to_dict(), "stats": stats}, indent=2))
-    print("sim_receipt_attestations: all assertions passed")
+    print("bare osovm_proof string rejected")

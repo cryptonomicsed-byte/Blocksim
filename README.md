@@ -14,9 +14,9 @@ Operator → run simulation (MuJoCo / OSOVM VeilSim)
         BlockSim verifies:
           1. Device registered (firmware attested)
           2. Stake sufficient
-          3. Sim log passes anomaly detection
+          3. Ed25519 attestation (Rust gate; a non-empty string is not enough)
               ↓
-        Reward minted → operator wallet
+        Attestation recorded. Blocksim does not mint.
 ```
 
 ## API
@@ -29,14 +29,9 @@ Operator → run simulation (MuJoCo / OSOVM VeilSim)
 
 ## Verification Envelope
 
-Operators sign results with their Ed25519 key. The envelope proves:
-- Who ran it (`executor_pubkey`)
-- What firmware (`firmware_version`, attested on-chain)
-- What result (`raw_response`)
-- When (`utc_timestamp`)
-- Cryptographic proof (`signature`)
+Operators sign results with their Ed25519 key. For `POST /api/chain/receipt/submit`, `osovm_proof` is a JSON string `{"executor_pubkey","signature"}`. The server builds the signed bytes (`blocksim-attest-v1`) from `agent_id`, `gpu_seconds`, and `zangbeto_anchor`, and `verify-gate` checks them. A missing checker is a refusal.
 
-See `tools/verification_envelope.py` for the signing template.
+See `tools/verification_envelope.py` for the field names and `docs/R-BLOCKSIM-01.md` for the migration plan.
 
 ## Determinism
 
@@ -61,7 +56,7 @@ docker-compose up
 
 ## Status
 
-API contract complete. Core modules (`chain_service`, `chain_submit`) are the next implementation phase.
+The HTTP service, SQLite log, and Rust Ed25519 gate are in the repo. Stake and rewards are still Python; the move to Ṣàngó Move is the plan in `docs/R-BLOCKSIM-01.md` and is not done. Receipt schema (CanonicalReceipt or ActionReceipt) is a separate open item and is unchanged.
 
 ## Related
 
